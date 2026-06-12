@@ -35,6 +35,55 @@ async function startServer() {
     console.log("GEMINI_API_KEY not configured or placeholder detected. Operating in simulated mode.");
   }
 
+  // Helper function to call Gemini with robust retry and model fallback logic
+  async function generateContentWithRetry(
+    aiClient: GoogleGenAI,
+    params: {
+      model: string;
+      contents: any;
+      config?: any;
+    },
+    maxRetries = 3
+  ) {
+    let delay = 1000;
+    // We try the primary model first, and fall back to the very robust gemini-3.1-flash-lite on failure/quota limit
+    const modelsToTry = [params.model, "gemini-3.1-flash-lite"];
+    
+    for (const model of modelsToTry) {
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+          console.log(`Calling Gemini with model: ${model} (attempt ${attempt}/${maxRetries})...`);
+          const response = await aiClient.models.generateContent({
+            ...params,
+            model,
+          });
+          return response;
+        } catch (error: any) {
+          const errorMsg = String(error?.message || error || "").toLowerCase();
+          const statusCode = error?.status || error?.code || error?.statusCode;
+          const is503 = statusCode === 503 || errorMsg.includes("503") || errorMsg.includes("temporary") || errorMsg.includes("high demand") || errorMsg.includes("unavailable") || errorMsg.includes("overloaded");
+          const is429 = statusCode === 429 || errorMsg.includes("429") || errorMsg.includes("quota") || errorMsg.includes("exhausted");
+          
+          console.warn(`Gemini call failed (model: ${model}, attempt ${attempt}). Error:`, error.message || error);
+          
+          if ((is503 || is429) && attempt < maxRetries) {
+            console.log(`Transient Gemini error detected. Retrying in ${delay}ms...`);
+            await new Promise(resolve => setTimeout(resolve, delay));
+            delay *= 2; // exponential backoff
+          } else if (model !== modelsToTry[modelsToTry.length - 1]) {
+            // Keep the fallback active - try next model
+            console.log(`All retries or immediate failure with model ${model}. Transitioning to fallback model...`);
+            break;
+          } else {
+            // Reached the last model and last attempt, forward the error
+            throw error;
+          }
+        }
+      }
+    }
+    throw new Error("All attempts and fallback models failed.");
+  }
+
   // API: Reports Generator Proxy using Gemini
   app.post("/api/generate-report", async (req, res) => {
     const { patientName, patientAge, patientGender, patientMRN, bodyRegion, pathologyType, language = "English" } = req.body;
@@ -74,7 +123,7 @@ INSTRUCTIONS:
 Ensure that if Arabic is selected, the terminology matches formal Arabic medical reporting conventions. Do not output conversational preamble, write only the markdown document.
 `;
 
-        const response = await ai.models.generateContent({
+        const response = await generateContentWithRetry(ai, {
           model: "gemini-3.5-flash",
           contents: prompt,
         });
@@ -463,7 +512,7 @@ INSTRUCTIONS:
 3. Return only valid JSON. No backticks, no markdown preamble, no text outside the JSON structure.
 `;
 
-        const response = await ai.models.generateContent({
+        const response = await generateContentWithRetry(ai, {
           model: "gemini-3.5-flash",
           contents: [imagePart, prompt],
           config: {

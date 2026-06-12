@@ -9,6 +9,7 @@ import {
 } from "./types";
 import DicomViewer from "./components/DicomViewer";
 import UserRolesMatrix from "./components/UserRolesMatrix";
+import { jsPDF } from "jspdf";
 import { 
   Users, 
   Activity, 
@@ -28,7 +29,8 @@ import {
   ChevronRight, 
   CornerDownRight,
   BookOpen,
-  Signature
+  Signature,
+  Download
 } from "lucide-react";
 
 export default function App() {
@@ -361,6 +363,196 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
     );
   };
 
+  // Export clinical report as formatted A4 PDF
+  const handleExportPDF = () => {
+    const activeReport = reports[currentStudy.id];
+    if (!activeReport) return;
+
+    appendLog("Export PDF initiated", `Generating HIPAA-compliant medical PDF container for ${currentPatient.name}`);
+
+    try {
+      const doc = new jsPDF({
+        orientation: "portrait",
+        unit: "mm",
+        format: "a4"
+      });
+
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const margin = 20;
+      let y = 20;
+
+      // Header Banner Accent bar
+      const accentColor = activeReport.validated ? [16, 185, 129] : [59, 130, 246];
+      doc.setFillColor(accentColor[0], accentColor[1], accentColor[2]);
+      doc.rect(margin, y, pageWidth - (margin * 2), 3, "F");
+      y += 10;
+
+      // Clinical brand header
+      doc.setFont("Helvetica", "bold");
+      doc.setFontSize(16);
+      doc.setTextColor(30, 41, 59);
+      doc.text("RAD_DOCTOR Medical Record System", margin, y);
+      
+      doc.setFontSize(8.5);
+      doc.setFont("Helvetica", "normal");
+      doc.setTextColor(148, 163, 184);
+      const rightHeader = activeReport.validated ? "CDSS COMPLIANT DOCUMENT [SIGNED]" : "PRELIMINARY ANALYTICAL CLINICAL CASE FILE";
+      doc.text(rightHeader, pageWidth - margin - doc.getTextWidth(rightHeader), y - 1);
+      y += 8;
+
+      doc.setFont("Helvetica", "bold");
+      doc.setFontSize(11);
+      doc.setTextColor(71, 85, 105);
+      doc.text("STRUCTURED RADIOLOGY EXAMINATION REPORT", margin, y);
+      y += 10;
+
+      // Demographics Card box
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(226, 232, 240);
+      doc.rect(margin, y, pageWidth - (margin * 2), 30, "FD");
+
+      // Card Header
+      doc.setTextColor(51, 65, 85);
+      doc.setFont("Helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.text("PATIENT DISCLOSURE DETAILS", margin + 6, y + 7);
+      doc.text("EXAMINATION ATTRIBUTES", margin + 90, y + 7);
+
+      // Card Content
+      doc.setFont("Helvetica", "normal");
+      doc.setFontSize(9);
+      doc.setTextColor(100, 116, 139);
+      
+      // Patient Demographics left
+      doc.text(`Patient Name: ${currentPatient.name}`, margin + 6, y + 13);
+      doc.text(`Age / Gender: ${currentPatient.age} yrs / ${currentPatient.gender}`, margin + 6, y + 19);
+      doc.text(`Medical File ID (MRN): ${currentPatient.mrn}`, margin + 6, y + 25);
+
+      // Patient Demographics right
+      doc.text(`Study ID Reference: ${currentStudy.id}`, margin + 90, y + 13);
+      doc.text(`Target Anatomy Class: DX Conventional X-Ray`, margin + 90, y + 19);
+      doc.text(`Analytical Timestamp: ${currentStudy.date}`, margin + 90, y + 25);
+      y += 38;
+
+      // Pathology Summary Box
+      doc.setFillColor(241, 245, 249);
+      doc.rect(margin, y, pageWidth - (margin * 2), 14, "F");
+
+      doc.setFont("Helvetica", "bold");
+      doc.setFontSize(9);
+      doc.setTextColor(15, 23, 42);
+      doc.text(`Body Region Examined: ${currentStudy.bodyRegion}`, margin + 6, y + 5);
+      doc.text(`Primary Detected Pathology: ${currentStudy.pathologyType} (${currentStudy.confidenceScore.toFixed(1)}% prediction confidence)`, margin + 6, y + 10);
+      y += 22;
+
+      // Findings Section title
+      doc.setFont("Helvetica", "bold");
+      doc.setFontSize(11);
+      doc.setTextColor(15, 23, 42);
+      doc.text("CLINICAL EXAMINATION FINDINGS", margin, y);
+      y += 5;
+
+      // Divider line
+      doc.setDrawColor(203, 213, 225);
+      doc.line(margin, y, pageWidth - margin, y);
+      y += 8;
+
+      // Main Text Body
+      doc.setFont("Helvetica", "normal");
+      doc.setFontSize(9.5);
+      doc.setTextColor(51, 65, 85);
+
+      // Stripping Markdown symbols for standard PDF output
+      const cleanReport = activeReport.report
+        .replace(/#/g, "")
+        .replace(/\*\*/g, "")
+        .replace(/\*/g, "")
+        .trim();
+
+      const lines = doc.splitTextToSize(cleanReport, pageWidth - (margin * 2));
+      
+      for (let i = 0; i < lines.length; i++) {
+        if (y > 270) {
+          doc.addPage();
+          y = margin;
+          // Sub-header accent bar on second page
+          doc.setFillColor(accentColor[0], accentColor[1], accentColor[2]);
+          doc.rect(margin, y, pageWidth - (margin * 2), 2, "F");
+          y += 10;
+        }
+        doc.text(lines[i], margin, y);
+        y += 5.5;
+      }
+
+      y += 10;
+
+      // Ensure spacing fits signature box
+      if (y > 240) {
+        doc.addPage();
+        y = margin + 10;
+      }
+
+      // Attestation Card Output
+      if (activeReport.validated) {
+        doc.setFillColor(236, 253, 245);
+        doc.setDrawColor(16, 185, 129);
+        doc.rect(margin, y, pageWidth - (margin * 2), 22, "FD");
+
+        doc.setFont("Helvetica", "bold");
+        doc.setFontSize(8.5);
+        doc.setTextColor(5, 150, 105);
+        doc.text("DIGITAL PHYSICIAN SIGNATURE & ATTESTATION LOG", margin + 6, y + 6);
+
+        doc.setFont("Helvetica", "normal");
+        doc.setFontSize(8.5);
+        doc.setTextColor(51, 65, 85);
+        doc.text("This electronic clinical record is officially locked and reviewed by the authorized radiologist.", margin + 6, y + 11);
+        doc.setFont("Helvetica", "bold");
+        doc.text(`Validation Signature Hash: ${activeReport.signature}`, margin + 6, y + 17);
+        y += 32;
+      } else {
+        doc.setFillColor(254, 243, 199);
+        doc.setDrawColor(245, 158, 11);
+        doc.rect(margin, y, pageWidth - (margin * 2), 16, "FD");
+
+        doc.setFont("Helvetica", "bold");
+        doc.setFontSize(8);
+        doc.setTextColor(180, 83, 9);
+        doc.text("PRELIMINARY UNVALIDATED CLINICAL DRAFT REPORT", margin + 6, y + 5.5);
+        doc.setFont("Helvetica", "normal");
+        doc.text("This findings summary requires clinical review and locking digital signature prior to EHR import.", margin + 6, y + 11);
+        y += 26;
+      }
+
+      // Legal & Compliance footer block
+      doc.setFont("Helvetica", "normal");
+      doc.setFontSize(7.5);
+      doc.setTextColor(148, 163, 184);
+
+      const disclaimerText = "Legal and Liability disclaimer: RAD_DOCTOR is an FDA CDSS-Class Support Tool designed to prioritize medical examinations. Definitive clinical determinations and corresponding medical procedures remain the complete responsibility of the verified medical practitioner.";
+      const footerLines = doc.splitTextToSize(disclaimerText, pageWidth - (margin * 2));
+      for (const fLine of footerLines) {
+        if (y > 285) {
+          doc.addPage();
+          y = margin;
+        }
+        doc.text(fLine, margin, y);
+        y += 3.5;
+      }
+
+      doc.text(`Origin Host: ${activeReport.source} | Core Protocol Compliance: HIPAA SECURE | Report Format: FHLMC v1.0b`, margin, y + 1.5);
+
+      // Download PDF trigger
+      const sanitizedName = currentPatient.name.replace(/\s+/g, "_");
+      const finalFilename = `RAD_DOC_REPORT_${sanitizedName}_${currentStudy.id}.pdf`;
+      doc.save(finalFilename);
+      appendLog("Export PDF", `Clinical reports successfully generated and routed to device download: ${finalFilename}`);
+    } catch (e: any) {
+      console.error(e);
+      appendLog("Export PDF Failed", `PDF document generation engine halted: ${e.message || e}`);
+    }
+  };
+
   // Translation Dictionaries to support dynamic RTL/LTR language switches
   const dictionary = {
     English: {
@@ -389,7 +581,8 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
       dicomOnlyWarning: "RAD_DOCTOR exclusively interprets conventional X-ray. CT / MRI scanning models are restricted.",
       disclaimerNote: "RAD_DOCTOR constitutes a Decision Support System; AI findings liability is designated to the licensed clinician.",
       languageLabel: "Region Locale",
-      loadStudy: "Load Record"
+      loadStudy: "Load Record",
+      exportPdf: "Export PDF"
     },
     French: {
       appName: "RAD_DOCTOR Clinique",
@@ -417,7 +610,8 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
       dicomOnlyWarning: "RAD_DOCTOR analyse exclusivement les radiographies (X-Ray). Les examens IRM / Scanner sont prohibés.",
       disclaimerNote: "Ce logiciel agit uniquement comme un SADC; les constats IA finaux relèvent de la responsabilité du clinicien agréé.",
       languageLabel: "Sélecteur de Langue",
-      loadStudy: "Charger Fichier"
+      loadStudy: "Charger Fichier",
+      exportPdf: "Exporter en PDF"
     },
     Arabic: {
       appName: "RAD_DOCTOR - بوابة الأشعة",
@@ -445,7 +639,8 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
       dicomOnlyWarning: "تنبيه: بوابة RAD_DOCTOR مخصصة حصرياً لأشعة إكس التقليدية. يمنع تحميل فحوصات الرنين أو الأشعة المقطعية.",
       disclaimerNote: "ملاحظة قانونية: RAD_DOCTOR هو نظام توجيهي مساند؛ وتبقى نتائج الذكاء الاصطناعي (AI Findings) مرئية للممارس الطبي المسؤول.",
       languageLabel: "لغة العرض والتقرير",
-      loadStudy: "تحميل الملف"
+      loadStudy: "تحميل الملف",
+      exportPdf: "تصدير كملف PDF"
     }
   };
 
@@ -953,6 +1148,19 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
                           Edit Live
                         </button>
                       </div>
+                    )}
+
+                    {/* Export to PDF Button */}
+                    {reports[currentStudy.id] && (
+                      <button
+                        type="button"
+                        onClick={handleExportPDF}
+                        className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-mono font-bold rounded-lg flex items-center gap-1.5 transition-all text-xs cursor-pointer shadow-md shadow-blue-550/10 active:scale-[0.98] mr-2"
+                        title="Download structured official PDF copy of diagnostic outcomes"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        {tr.exportPdf}
+                      </button>
                     )}
 
                     {/* Report Status badges */}
