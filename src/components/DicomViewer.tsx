@@ -825,6 +825,112 @@ export default function DicomViewer({
     }
   };
 
+  // Touch events for mobile/handheld device responsiveness
+  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    if (e.touches.length > 0) {
+      const touch = e.touches[0];
+      const rect = canvas.getBoundingClientRect();
+      const rawX = touch.clientX - rect.left;
+      const rawY = touch.clientY - rect.top;
+
+      // Prevent window scrolling during canvas interaction
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+
+      // Inverse transform the touch position to match zoomed/panned coordinate space
+      const clickX = (rawX - canvas.width / 2 - panX) / zoom + canvas.width / 2;
+      const clickY = (rawY - canvas.height / 2 - panY) / zoom + canvas.height / 2;
+
+      // Store initial coordinate for touch-move panning delta calculation
+      canvas.setAttribute("data-last-touch-x", String(touch.clientX));
+      canvas.setAttribute("data-last-touch-y", String(touch.clientY));
+
+      if (viewerMode === "pan") {
+        setIsDrawing(true);
+        return;
+      }
+
+      if (viewerMode === "measure") {
+        if (currentPoints.length === 0) {
+          setCurrentPoints([{ x: clickX, y: clickY }]);
+        } else {
+          // Complete calliper measurement on second touch tap
+          const p1 = currentPoints[0];
+          const p2 = { x: clickX, y: clickY };
+          const pixelDist = Math.sqrt(Math.pow(p2.x - p1.x, 2) + Math.pow(p2.y - p1.y, 2));
+          const mmDist = (pixelDist * 0.32).toFixed(1);
+
+          addAnnotation({
+            type: "line",
+            points: [p1, p2],
+            color: "#10b981",
+            value: `${mmDist} mm`,
+            label: "Calliper Metric"
+          });
+          setCurrentPoints([]);
+        }
+      } else if (viewerMode === "annotate") {
+        setIsDrawing(true);
+        setCurrentPoints([{ x: clickX, y: clickY }]);
+      }
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    if (!isDrawing && currentPoints.length === 0) return;
+
+    if (e.touches.length > 0) {
+      const touch = e.touches[0];
+      const rect = canvas.getBoundingClientRect();
+      const rawX = touch.clientX - rect.left;
+      const rawY = touch.clientY - rect.top;
+
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+
+      if (viewerMode === "pan" && isDrawing) {
+        const lastX = Number(canvas.getAttribute("data-last-touch-x") || touch.clientX);
+        const lastY = Number(canvas.getAttribute("data-last-touch-y") || touch.clientY);
+        const movementX = touch.clientX - lastX;
+        const movementY = touch.clientY - lastY;
+
+        setPanX(prev => prev + movementX);
+        setPanY(prev => prev + movementY);
+
+        canvas.setAttribute("data-last-touch-x", String(touch.clientX));
+        canvas.setAttribute("data-last-touch-y", String(touch.clientY));
+        return;
+      }
+
+      const clickX = (rawX - canvas.width / 2 - panX) / zoom + canvas.width / 2;
+      const clickY = (rawY - canvas.height / 2 - panY) / zoom + canvas.height / 2;
+
+      if (viewerMode === "annotate" && isDrawing) {
+        setCurrentPoints(prev => [...prev, { x: clickX, y: clickY }]);
+      }
+    }
+  };
+
+  const handleTouchEnd = () => {
+    setIsDrawing(false);
+    if (viewerMode === "annotate" && currentPoints.length > 2) {
+      addAnnotation({
+        type: "freehand",
+        points: currentPoints,
+        color: "#rose"
+      });
+      setCurrentPoints([]);
+    }
+  };
+
   return (
     <div id="dicom-container" className="flex flex-col bg-slate-950 border border-slate-800 rounded-xl overflow-hidden shadow-2xl">
       
@@ -969,7 +1075,10 @@ export default function DicomViewer({
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
-            className={`max-w-full h-auto aspect-[4/3] rounded border border-slate-900 bg-slate-950 ${
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            className={`max-w-full h-auto aspect-[4/3] rounded border border-slate-900 bg-slate-950 touch-none ${
               viewerMode === "pan" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair"
             }`}
           />
