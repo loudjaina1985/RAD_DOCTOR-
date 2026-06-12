@@ -1,4 +1,4 @@
-export type ActiveTab = "WORKSPACE" | "BLUEPRINTS" | "AUDIT" | "ROLES";
+export type ActiveTab = "WORKSPACE" | "ROLES";
 
 export type Language = "English" | "French" | "Arabic";
 

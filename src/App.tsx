@@ -8,8 +8,6 @@ import {
   AuditLogEntry 
 } from "./types";
 import DicomViewer from "./components/DicomViewer";
-import ArchitectureBlueprints from "./components/ArchitectureBlueprints";
-import AuditLogCenter from "./components/AuditLogCenter";
 import UserRolesMatrix from "./components/UserRolesMatrix";
 import { 
   Users, 
@@ -153,9 +151,42 @@ export default function App() {
   const [showAiOverlay, setShowAiOverlay] = useState<boolean>(true);
 
   // Preliminary Generated Reports cache
-  const [reports, setReports] = useState<Record<string, { report: string; source: string; validated: boolean; signature?: string }>>({});
+  const [reports, setReports] = useState<Record<string, { report: string; source: string; validated: boolean; signature?: string }>>(() => {
+    try {
+      const saved = localStorage.getItem("rad_doctor_reports_cache");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === "object") {
+          return parsed;
+        }
+      }
+    } catch (e) {
+      console.error("Failed to load reports from localStorage:", e);
+    }
+    return {};
+  });
   const [isGeneratingReport, setIsGeneratingReport] = useState<boolean>(false);
   const [isAnalyzingImage, setIsAnalyzingImage] = useState<boolean>(false);
+  const [isEditingReport, setIsEditingReport] = useState<boolean>(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<"saved" | "saving" | "idle">("idle");
+
+  // Auto-save reports state cache to localStorage
+  useEffect(() => {
+    if (Object.keys(reports).length === 0) return;
+    
+    setAutoSaveStatus("saving");
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("rad_doctor_reports_cache", JSON.stringify(reports));
+        setAutoSaveStatus("saved");
+      } catch (e) {
+        console.error("Failed to auto-save to localStorage:", e);
+        setAutoSaveStatus("idle");
+      }
+    }, 400);
+
+    return () => clearTimeout(timer);
+  }, [reports]);
 
   // Dynamic image client-to-server uploader and multimodal analyzer
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -425,17 +456,17 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
   useEffect(() => {
     // Generate simulated/preloaded reports so the page starts pre-populated
     studies.forEach(study => {
-      if (!reports[study.id]) {
-        // Simple mock report pre-seed
-        setReports(prev => ({
+      setReports(prev => {
+        if (prev[study.id]) return prev;
+        return {
           ...prev,
           [study.id]: {
             report: `## SYSTEM REPORT PRE-SEED\nSelect **"Interrogate AI Report"** on the right side to draft or fetch a detailed structured clinical description in ${currentLanguage} for this study.`,
             source: "RAD_DOCTOR Local Cache",
             validated: false
           }
-        }));
-      }
+        };
+      });
     });
   }, []);
 
@@ -528,30 +559,16 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
 
         <button
           type="button"
-          onClick={() => setActiveTab("BLUEPRINTS")}
+          onClick={() => setActiveTab("ROLES")}
           className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${
-            activeTab === "BLUEPRINTS" 
+            activeTab === "ROLES" 
               ? "bg-blue-600 text-white shadow-lg shadow-blue-500/10" 
               : "text-slate-400 hover:text-slate-200 hover:bg-slate-700/60"
           }`}
         >
-          <BookOpen className="w-4 h-4" />
-          {tr.blueprints}
+          <Users className="w-4 h-4" />
+          {tr.roles}
         </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("AUDIT")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${
-            activeTab === "AUDIT" 
-              ? "bg-blue-600 text-white shadow-lg shadow-blue-500/10" 
-              : "text-slate-400 hover:text-slate-200 hover:bg-slate-705/60"
-          }`}
-        >
-          <ShieldCheck className="w-4 h-4" />
-          {tr.audit}
-        </button>
-
       </div>
 
       {/* Main Body view */}
@@ -842,7 +859,7 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
                       >
                         {isGeneratingReport ? (
                           <>
-                            <span className="w-3.5 h-3.5 rounded-full border-2 border-blue-450 border-t-white animate-spin"></span>
+                            <span className="w-3.5 h-3.5 rounded-full border-2 border-slate-400 border-t-white animate-spin"></span>
                             Interrogating LLM...
                           </>
                         ) : (
@@ -859,7 +876,7 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
                           onClick={handleApproveReport}
                           disabled={reports[currentStudy.id]?.validated || currentUserRole !== "Radiologist"}
                           title={currentUserRole !== "Radiologist" ? "Signing clinical reports requires Radiologist session." : ""}
-                          className="w-full py-2 px-4 bg-emerald-600 hover:bg-emerald-550 disabled:bg-slate-700 text-slate-105 disabled:text-slate-500 font-mono font-bold rounded-lg flex items-center justify-center gap-2 transition-all text-xs leading-none cursor-pointer"
+                          className="w-full py-2 px-4 bg-emerald-600 hover:bg-emerald-555 disabled:bg-slate-700 text-slate-105 disabled:text-slate-500 font-mono font-bold rounded-lg flex items-center justify-center gap-2 transition-all text-xs leading-none cursor-pointer"
                         >
                           <Signature className="w-4 h-4" />
                           {reports[currentStudy.id]?.validated ? "Validation Recorded" : tr.approveReport}
@@ -890,25 +907,74 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
                     </div>
                   </div>
 
-                  {/* Report Status badges */}
-                  <div className="flex items-center gap-1.5 text-xs font-mono">
-                    {reports[currentStudy.id]?.validated ? (
-                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-bold flex items-center gap-1">
-                        <CheckSquare className="w-3 h-3" />
-                        {tr.validatedBadge}
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded bg-amber-500/5 text-amber-400 border border-amber-500/20">
-                        Awaiting Validation
-                      </span>
+                  {/* Mode and Auto-safe toggles */}
+                  <div className="flex items-center gap-3">
+                    {/* Auto-save status */}
+                    {reports[currentStudy.id] && (
+                      <div className="flex items-center gap-1.5 mr-2">
+                        {autoSaveStatus === "saving" && (
+                          <span className="flex items-center gap-1.5 text-[10px] text-amber-400 font-mono">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
+                            Saving draft...
+                          </span>
+                        )}
+                        {(autoSaveStatus === "saved" || autoSaveStatus === "idle") && (
+                          <span className="flex items-center gap-1.5 text-[10px] text-emerald-400 font-mono">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                            Auto-saved locally
+                          </span>
+                        )}
+                      </div>
                     )}
+
+                    {/* Mode toggler */}
+                    {reports[currentStudy.id] && (
+                      <div className="flex bg-slate-950 p-1 rounded-lg border border-slate-700 text-xs font-mono mr-2">
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingReport(false)}
+                          className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
+                            !isEditingReport 
+                              ? "bg-blue-600 font-extrabold text-white" 
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          Preview mode
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingReport(true)}
+                          className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
+                            isEditingReport 
+                              ? "bg-blue-600 font-extrabold text-white" 
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          Edit Live
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Report Status badges */}
+                    <div className="flex items-center gap-1.5 text-xs font-mono">
+                      {reports[currentStudy.id]?.validated ? (
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-bold flex items-center gap-1">
+                          <CheckSquare className="w-3 h-3" />
+                          {tr.validatedBadge}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/5 text-amber-400 border border-amber-500/20">
+                          Awaiting Validation
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 {/* Markdown Styled container */}
                 <div className="p-6 md:p-8 bg-slate-950/40 text-slate-300 space-y-4">
                   {reports[currentStudy.id] ? (
-                    <div className="space-y-4 font-sans text-xs md:text-sm leading-relaxed whitespace-pre-wrap">
+                    <div className="space-y-4 font-sans text-xs md:text-sm leading-relaxed">
                       
                       {/* Diagnostic outcome signature hash banner */}
                       {reports[currentStudy.id]?.validated && (
@@ -928,9 +994,37 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
                       )}
 
                       {/* Content block */}
-                      <p className="text-slate-200 text-xs md:text-sm font-light select-text">
-                        {reports[currentStudy.id]?.report}
-                      </p>
+                      {isEditingReport ? (
+                        <div className="space-y-4">
+                          <label className="block text-[11px] font-mono uppercase text-slate-400 tracking-wider">
+                            Interactive Draft Area (Supports plain text or Markdown structures)
+                          </label>
+                          <textarea
+                            value={reports[currentStudy.id]?.report || ""}
+                            onChange={(e) => {
+                              const newVal = e.target.value;
+                              setReports(prev => ({
+                                ...prev,
+                                [currentStudy.id]: {
+                                  ...(prev[currentStudy.id] || { source: "Manual Edit", validated: false }),
+                                  report: newVal
+                                }
+                              }));
+                            }}
+                            rows={15}
+                            className="w-full bg-slate-950 border border-slate-700/80 rounded-xl p-5 text-slate-100 text-xs md:text-sm font-mono focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 placeholder-slate-600 leading-relaxed resize-y"
+                            placeholder="Type or format your medical report here..."
+                          />
+                          <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                            <span>Character count: {reports[currentStudy.id]?.report?.length || 0}</span>
+                            <span className="text-[10px] text-blue-400 animate-pulse">● Edits autosaved instantly to browser storage cache</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-slate-200 text-xs md:text-sm font-light select-text whitespace-pre-wrap">
+                          {reports[currentStudy.id]?.report}
+                        </p>
+                      )}
 
                       <div className="pt-4 border-t border-slate-800 flex justify-between items-center text-[10px] text-slate-500 font-mono">
                         <span>Analysis Source: {reports[currentStudy.id]?.source}</span>
@@ -951,25 +1045,7 @@ ${analysis.preliminaryFindings || "No detailed findings returned. Study alignmen
           </div>
         )}
 
-        {/* TAB 2: ARCHITECTURE BLUEPRINTS */}
-        {activeTab === "BLUEPRINTS" && (
-          <div className="space-y-6 max-w-5xl mx-auto">
-            <ArchitectureBlueprints />
-          </div>
-        )}
 
-        {/* TAB 3: AUDIT LOGS */}
-        {activeTab === "AUDIT" && (
-          <div className="space-y-6 max-w-5xl mx-auto">
-            <div className="border-l-4 border-blue-500 pl-4 mb-4">
-              <h2 className="text-lg font-bold font-mono text-white">Enterprise Security Verification Protocols</h2>
-              <p className="text-slate-400 text-xs mt-1">
-                Ensuring clinical tracking compliance through localized secure audit records.
-              </p>
-            </div>
-            <AuditLogCenter logs={auditLogs} onClearLogs={handleClearLogs} />
-          </div>
-        )}
 
         {/* TAB 4: ROLES */}
         {activeTab === "ROLES" && (

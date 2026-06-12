@@ -471,8 +471,14 @@ INSTRUCTIONS:
           }
         });
 
-        const rawText = response.text || "{}";
+        let rawText = response.text || "{}";
         console.log("Raw Gemini JSON analysis result:", rawText);
+        
+        // Remove markdown wrapper if present
+        if (rawText.includes("```")) {
+          rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
+        }
+        
         const analysis = JSON.parse(rawText.trim());
 
         return res.json({
